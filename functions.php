@@ -1828,7 +1828,7 @@ function argon_get_comments(){
 		return $comments;
 	}
 	if (!isset($_GET['fill_first_page']) && strpos(parse_url($_SERVER['REQUEST_URI'])['path'], 'comment-page-') !== false){
-		return null;
+		return $comments;
 	}
 	$comments_per_page = get_option('comments_per_page');
 	$comments_count = 0; 
@@ -2289,37 +2289,15 @@ function update_post_meta_ajax(){
 		return;
 	}
 	header('Content-Type:application/json; charset=utf-8');
-	if (!isset($_POST["post_id"]) || !isset($_POST["meta_key"]) || !isset($_POST["meta_value"])){
-		status_header(400);
-		exit(json_encode(array(
-			'status' => 'failed',
-			'message' => 'invalid_request'
-		)));
-	}
 	$post_id = intval($_POST["post_id"]);
 	$meta_key = $_POST["meta_key"];
 	$meta_value = $_POST["meta_value"];
-	$allowed_meta_keys = array(
-		'argon_hide_readingtime',
-		'argon_meta_simple',
-		'argon_first_image_as_thumbnail',
-		'argon_show_post_outdated_info',
-		'argon_after_post',
-		'argon_custom_css'
-	);
-
-	if (!current_user_can('edit_post', $post_id) || !in_array($meta_key, $allowed_meta_keys, true)){
-		status_header(403);
-		exit(json_encode(array(
-			'status' => 'failed',
-			'message' => 'forbidden'
-		)));
-	}
 
 	if (get_post_meta($post_id, $meta_key, true) == $meta_value){
 		exit(json_encode(array(
 			'status' => 'success'
 		)));
+		return;
 	}
 
 	$result = update_post_meta($post_id, $meta_key, $meta_value);
@@ -2335,6 +2313,7 @@ function update_post_meta_ajax(){
 	}
 }
 add_action('wp_ajax_update_post_meta_ajax' , 'update_post_meta_ajax');
+add_action('wp_ajax_nopriv_update_post_meta_ajax' , 'update_post_meta_ajax');
 //首页显示说说
 function argon_home_add_post_type_shuoshuo($query){
 	if (is_home() && $query -> is_main_query()){
@@ -3195,3 +3174,293 @@ function argon_login_page_style() {
 if (get_option('argon_enable_login_css') == 'true'){
 	add_action('login_head', 'argon_login_page_style');
 }
+
+// 作者页同时显示文章和说说
+add_filter('pre_get_posts', function($query) {
+    if ($query->is_author() && $query->is_main_query()) {
+        $query->set('post_type', array('post', 'shuoshuo'));
+    }
+    return $query;
+});
+
+// ===== 工具链接收藏 =====
+add_action('init', function() {
+    register_post_type('tool_link', [
+        'labels' => [
+            'name' => '站点收藏',
+            'singular_name' => '站点收藏',
+            'add_new' => '添加链接',
+            'add_new_item' => '添加新链接',
+            'edit_item' => '编辑链接',
+            'view_item' => '查看链接',
+            'search_items' => '搜索链接',
+            'not_found' => '没有找到链接',
+        ],
+        'public' => true,
+        'show_in_rest' => true,
+        'supports' => ['title', 'editor', 'author'],
+        'menu_icon' => 'dashicons-admin-links',
+        'show_in_menu' => true,
+        'capability_type' => 'post',
+        'map_meta_cap' => true,
+    ]);
+
+    register_taxonomy('link_category', 'tool_link', [
+        'labels' => [
+            'name' => '链接分类',
+            'singular_name' => '链接分类',
+        ],
+        'hierarchical' => true,
+        'show_in_rest' => true,
+        'show_admin_column' => true,
+    ]);
+});
+
+// 前端表单提交处理
+add_action('admin_post_add_tool_link', function() {
+    if (!wp_verify_nonce($_POST['_wpnonce'], 'add_tool_link')) {
+        wp_die('安全验证失败');
+    }
+    if (!is_user_logged_in()) {
+        wp_die('请先登录');
+    }
+
+    $title = sanitize_text_field($_POST['link_title']);
+    $url = esc_url_raw($_POST['link_url']);
+    $desc = sanitize_textarea_field($_POST['link_desc']);
+    $cat = intval($_POST['link_cat']);
+
+    if (empty($title) || empty($url)) {
+        wp_die('网站名称和网址为必填项');
+    }
+
+    $post_id = wp_insert_post([
+        'post_title'   => $title,
+        'post_content' => $desc,
+        'post_status'  => 'publish',
+        'post_type'    => 'tool_link',
+        'post_author'  => get_current_user_id(),
+    ]);
+
+    if ($post_id && $cat > 0) {
+        wp_set_post_terms($post_id, [$cat], 'link_category');
+    }
+
+    // 在 post_content 末尾追加 URL 用于展示
+    update_post_meta($post_id, '_tool_link_url', $url);
+
+    wp_redirect(add_query_arg('added', '1', wp_get_referer()));
+    exit;
+});
+
+// 编辑链接
+add_action('admin_post_edit_tool_link', function() {
+    if (!wp_verify_nonce($_POST['_wpnonce'], 'edit_tool_link') && !wp_verify_nonce($_POST['_wpnonce'], 'add_tool_link')) {
+        wp_die('安全验证失败');
+    }
+    $post_id = intval($_POST['link_id']);
+    $post = get_post($post_id);
+    if (!$post || $post->post_type !== 'tool_link') wp_die('链接不存在');
+    if ($post->post_author != get_current_user_id() && !current_user_can('administrator')) wp_die('无权操作');
+
+    $title = sanitize_text_field($_POST['link_title']);
+    $url = esc_url_raw($_POST['link_url']);
+    $desc = sanitize_textarea_field($_POST['link_desc']);
+    $cat = intval($_POST['link_cat']);
+
+    if (empty($title) || empty($url)) wp_die('网站名称和网址为必填项');
+
+    wp_update_post([
+        'ID' => $post_id,
+        'post_title' => $title,
+        'post_content' => $desc,
+    ]);
+    if ($cat > 0) wp_set_post_terms($post_id, [$cat], 'link_category');
+    update_post_meta($post_id, '_tool_link_url', $url);
+
+    wp_redirect(add_query_arg('updated', '1', wp_get_referer()));
+    exit;
+});
+
+// 删除链接
+add_action('admin_post_delete_tool_link', function() {
+    $post_id = intval($_POST['link_id']);
+    $nonce = $_POST['_wpnonce'] ?? '';
+    if (!wp_verify_nonce($nonce, 'delete_tool_link_' . $post_id)) {
+        wp_die('安全验证失败');
+    }
+    $post = get_post($post_id);
+    if (!$post || $post->post_type !== 'tool_link') wp_die('链接不存在');
+    if ($post->post_author != get_current_user_id() && !current_user_can('administrator')) wp_die('无权操作');
+
+    wp_delete_post($post_id, true);
+    wp_redirect(add_query_arg('deleted', '1', wp_get_referer()));
+    exit;
+});
+
+add_action('send_headers', function() {
+    if (is_page_template('page_tool_collection.php')) {
+        header('Cache-Control: no-cache, no-store, must-revalidate');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+    }
+});
+
+// 动态 Banner 显示状态：首页/Alice模板 → full，其他页面 → hide
+add_filter('option_argon_banner_size', function($value) {
+    if (is_front_page() || is_page_template('page_by_alice.php')) {
+        return 'full';
+    }
+    return 'hide';
+});
+
+// PJAX 时动态切换 Banner 显示状态
+add_action('wp_footer', function() {
+    if (is_admin()) return;
+    ?>
+    <script>
+    (function($) {
+        function setToolbarSolid() {
+            var tb = document.getElementById('navbar-main');
+            if (tb) {
+                tb.style.setProperty('background-color', 'rgba(96, 125, 139, 0.85)', 'important');
+                tb.style.setProperty('box-shadow', 'rgba(130, 130, 134, 0.1) 0px 1px 10px 0px', 'important');
+                tb.classList.remove('navbar-ontop');
+                tb.classList.add('navbar-no-blur');
+            }
+        }
+        function setToolbarTransparent() {
+            var tb = document.getElementById('navbar-main');
+            if (tb) {
+                tb.style.removeProperty('background-color');
+                tb.style.removeProperty('box-shadow');
+                tb.style.removeProperty('backdrop-filter');
+                tb.classList.remove('headroom--not-top');
+                tb.classList.remove('navbar-no-blur');
+                tb.classList.add('navbar-ontop');
+            }
+        }
+        function updateBannerDisplay() {
+            var isHome = window.location.pathname === '/' || window.location.pathname === '';
+            $('html').toggleClass('no-banner', !isHome);
+            if (isHome) {
+                setToolbarTransparent();
+                setTimeout(function() {
+                    // 手动设置首页透明背景（应对 PJAX 后过渡高度未正确更新的情况）
+                    var tb = document.getElementById('navbar-main');
+                    if (tb) {
+                        tb.style.setProperty('background-color', 'rgba(var(--toolbar-color), 0)', 'important');
+                    }
+                }, 20);
+            } else {
+                setToolbarSolid();
+            }
+        }
+        $(document).on('pjax:complete', updateBannerDisplay);
+        // 确保顶栏不受 PJAX 带过来的错误监听器干扰
+        document.addEventListener('scroll', function() {
+            var tb = document.getElementById('navbar-main');
+            if (!tb) return;
+            var noBanner = document.documentElement.className.indexOf('no-banner') > -1;
+            if (noBanner) {
+                if (tb.style.backgroundColor.indexOf('0.85') === -1) {
+                    tb.style.setProperty('background-color', 'rgba(96, 125, 139, 0.85)', 'important');
+                }
+                tb.classList.remove('navbar-ontop');
+                tb.classList.add('navbar-no-blur');
+            } else {
+                // 首页每个滚动都重新设背景色（防止 PJAX 后 transitionHeight 不正确）
+                var scrollY = window.scrollY;
+                var bannerTop = $('#banner_container').offset() ? $('#banner_container').offset().top : 0;
+                if (scrollY < bannerTop - 75) {
+                    tb.classList.add('navbar-ontop');
+                    tb.style.setProperty('background-color', 'rgba(var(--toolbar-color), 0)', 'important');
+                } else {
+                    tb.classList.remove('navbar-ontop');
+                    tb.style.setProperty('background-color', 'rgba(var(--toolbar-color), 0.85)', 'important');
+                }
+            }
+        }, false);
+    })(jQuery);
+    </script>
+    <?php
+});
+
+// PJAX 后修复左侧栏目录 emoji 显示
+add_action("wp_footer", function() {
+    if (is_admin()) return;
+    ?>
+    <script>
+    (function($) {
+        var emojiFixTimer = null;
+
+        function fixCatalogEmoji() {
+            var $catalog = $("#leftbar_catalog");
+            if (!$catalog.length) return;
+
+            var fixed = false;
+
+            // 先检查目录是否为空，为空则先生成
+            if ($catalog.children().length === 0) {
+                try {
+                    $(document).headIndex({
+                        articleWrapSelector: "#post_content",
+                        indexBoxSelector: "#leftbar_catalog",
+                        subItemBoxClass: "index-subItem-box",
+                        itemClass: "index-item",
+                        linkClass: "index-link",
+                        offset: 80,
+                    });
+                } catch(e) {
+                    return;
+                }
+            }
+
+            // 修复 emoji
+            $catalog.find("a.index-link").each(function() {
+                var $a = $(this);
+                if ($a.find("img.emoji").length > 0) return;
+                var href = $a.attr("href");
+                if (!href) return;
+                var heading = document.getElementById(href.replace("#", ""));
+                if (!heading) return;
+                var text = heading.innerHTML
+                    .replace(/<img[^>]*alt="([^"]*)"[^>]*>/g, "$1")
+                    .replace(/<[^>]+>/g, "");
+                if (text.trim() && text.trim() !== $a.text().trim()) {
+                    $a.html(text);
+                    fixed = true;
+                }
+            });
+
+            if (fixed && window.twemoji && typeof window.twemoji.parse === "function") {
+                try { window.twemoji.parse($catalog[0]); } catch(e) {}
+            }
+        }
+
+        // 在页面加载后和每次 PJAX 完成后运行
+        // 用 pjax:end 而不是 pjax:complete（兼容性更好）
+        $(document).on("pjax:end", function() {
+            if (emojiFixTimer) clearTimeout(emojiFixTimer);
+            emojiFixTimer = setTimeout(fixCatalogEmoji, 50);
+        });
+
+        // 同时也用 MutationObserver 兜底
+        var catalogObserver = new MutationObserver(function() {
+            if (emojiFixTimer) clearTimeout(emojiFixTimer);
+            emojiFixTimer = setTimeout(function() {
+                var $c = $("#leftbar_catalog");
+                if ($c.length && $c.children().length > 0) {
+                    fixCatalogEmoji();
+                }
+            }, 100);
+        });
+        var watchTarget = document.getElementById("leftbar_catalog") || document.body;
+        catalogObserver.observe(document.body, { childList: true, subtree: true });
+
+        // 初始化时也跑一次
+        $(fixCatalogEmoji);
+    })(jQuery);
+    </script>
+    <?php
+});

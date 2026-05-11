@@ -1104,6 +1104,7 @@ html:not(.is-home) .cover-scroll-down {
 }
 
 .leftbar-search-button {
+
 	padding-top: 0;
 	transition: all 0.3s cubic-bezier(0.4, 0, 0, 1);
 }
@@ -1202,8 +1203,8 @@ html.darkmode .sidebar-tab-switcher > a.active {
 }
 
 #leftbar_overview_author_image {
-	width: 100px;
-	height: 100px;
+	width: 100px !important;
+	height: 100px !important;
 	margin: auto;
 	background-position: center;
 	background-repeat: no-repeat;
@@ -3676,7 +3677,7 @@ body.leftbar-can-headroom.headroom---unpinned #nprogress .bar {
 	display: block;
 	position: absolute;
 	right: 0px;
-	width: 100px;
+	width: 100px !important;
 	height: 100%;
 	box-shadow: 0 0 10px rgba(255, 255, 255, 0.67), 0 0 5px rgba(255, 255, 255, 0.67);
 	opacity: 1;
@@ -5235,4 +5236,12 @@ html.using-safari #blog_setting_card_radius_to_default:before {
 }
 html.using-safari .friend-link-description:after {
 	display: none;
+}
+#leftbar_tab_overview .avatar {
+  width: 100px !important;
+  height: 100px !important;
+  max-width: none;
+  border-radius: 50%;
+  display: inline-block;
+  object-fit: cover;
 }
